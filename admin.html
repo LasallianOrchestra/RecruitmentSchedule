@@ -105,6 +105,8 @@
                 </div>
                 <label>Instrument <span>*</span><select id="editInstrument" required></select></label>
                 <div class="admin-edit-other hidden" id="editOtherInstrumentWrap"><label>Other instrument <span>*</span><input id="editOtherInstrument" maxlength="120" placeholder="Specify the instrument being applied for" /><small>Tell us which other instrument the applicant is applying for.</small></label></div>
+                <label>Applicant note (read-only)<textarea id="applicantNote" readonly rows="3" maxlength="1000" placeholder="No note added by the applicant." style="background:#f7faf8;cursor:default"></textarea></label>
+                <label>Admin comment — reply to the applicant<textarea id="editAdminReply" rows="3" maxlength="1000" placeholder="Write a reply to the applicant's note. This never changes their note."></textarea></label>
                 <div class="admin-form-error hidden" id="editError"></div>
                 <div class="admin-editor-actions">
                   <button class="admin-danger" id="deleteBookingBtn" type="button">Delete booking</button>
@@ -151,7 +153,7 @@
 
   <script src="./supabase-config.js?v=20260916-1500-instrument"></script>
   <script src="./lso-native-supabase-v18.js?v=20260916-1500-instrument"></script>
-  <script defer src="./lso-admin-v18.js?v=20261224-sync-fix"></script>
+  <script defer src="./lso-admin-v18.js?v=20261224-admin-reply"></script>
   <script>
     // v18 startup watchdog: if the admin application crashes before initializing,
     // show a useful error instead of leaving the button permanently disabled.
