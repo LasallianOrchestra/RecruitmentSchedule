@@ -9,7 +9,7 @@
 // SUPABASE_URL / SUPABASE_PUBLISHABLE_KEYS / SUPABASE_SECRET_KEYS are
 // injected automatically by the Supabase platform.
 
-import { createClient } from "npm:@supabase/supabase-js@2";
+import { createClient } from "npm:@supabase/supabase-js@2.121.0";
 import nodemailer from "npm:nodemailer@6.9.10";
 
 const corsHeaders = {
