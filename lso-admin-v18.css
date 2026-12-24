@@ -1,6 +1,6 @@
 
 :root{--admin-gold:#d7b75f;--admin-navy:#0d2419}
-.admin-page{background:linear-gradient(180deg,#e7f2eb 0,#f4f7f5 340px,#f4f7f5 100%)}
+.admin-page{background:radial-gradient(circle at 10% -2%,rgba(10,118,72,.13) 0,rgba(10,118,72,0) 32%),radial-gradient(circle at 96% 4%,rgba(201,168,92,.11) 0,rgba(201,168,92,0) 26%),linear-gradient(180deg,#e9f2ec 0,#f4f7f5 360px,#f3f6f4 100%)}
 .admin-shell{width:min(1680px,100%);margin:0 auto;padding:18px max(18px,env(safe-area-inset-right)) 34px max(18px,env(safe-area-inset-left))}
 .admin-hero{min-height:112px;display:flex;align-items:center;justify-content:space-between;gap:22px;padding:19px 24px;border-radius:25px;background:radial-gradient(circle at 88% 16%,rgba(31,160,94,.32),transparent 28%),linear-gradient(120deg,#042c1b,#075d35 58%,#0b7d47);color:#fff;box-shadow:0 24px 58px rgba(3,45,25,.18);overflow:hidden;position:relative}
 .admin-hero:after{content:"";position:absolute;inset:0;background:repeating-linear-gradient(0deg,transparent 0 15px,rgba(255,255,255,.025) 16px);pointer-events:none}
@@ -24,3 +24,80 @@
 /* v15 auth bootstrap states */
 #loginBtn:disabled{opacity:.68;cursor:wait;filter:saturate(.75)}
 #loginBtn[aria-disabled="false"]{cursor:pointer}
+
+/* ============================================================
+   2026 MODERN REFRESH — screen-only polish layer.
+   Purely additive: embedded rules above keep governing behavior.
+   ============================================================ */
+
+/* --- richer hero depth (gold + emerald glow behind existing stripes) --- */
+.admin-hero::before{content:"";position:absolute;inset:0;background:radial-gradient(circle at 84% -30%,rgba(225,203,141,.20),transparent 45%),radial-gradient(circle at -5% 130%,rgba(47,176,105,.28),transparent 42%);pointer-events:none}
+.admin-hero{box-shadow:inset 0 1px 0 rgba(255,255,255,.10),0 26px 60px rgba(3,45,25,.22)}
+.admin-portal-link,.admin-logout{transition:transform .16s var(--ease),box-shadow .16s var(--ease),background .16s var(--ease),border-color .16s var(--ease)}
+.admin-portal-link:hover,.admin-logout:hover{background:rgba(255,255,255,.16);border-color:rgba(255,255,255,.32);transform:translateY(-1px)}
+.admin-logout:hover{background:#f2f7f4;border-color:#f2f7f4}
+
+/* --- signature accent line on major cards (matches applicant portal) --- */
+.admin-list-card,.batch-manager-card,.admin-login-card{position:relative}
+.admin-list-card::before,.batch-manager-card::before,.admin-login-card::before{
+  content:"";position:absolute;left:22px;right:22px;top:0;height:2px;z-index:5;
+  border-radius:0 0 999px 999px;
+  background:linear-gradient(90deg,transparent,var(--gold-400,#ddc27d) 22%,var(--green-500) 68%,transparent);
+  opacity:.7;pointer-events:none;
+}
+.admin-login-card{overflow:hidden;border-color:rgba(6,58,34,.09);background:linear-gradient(180deg,#ffffff,#fbfefc)}
+
+/* --- summary cards: depth, accent strip, gentle lift --- */
+.summary-card{position:relative;overflow:hidden;transition:transform .18s var(--ease),box-shadow .18s var(--ease),border-color .18s var(--ease)}
+.summary-card::before{content:"";position:absolute;left:0;right:0;top:0;height:3px;background:linear-gradient(90deg,var(--gold-400,#ddc27d),var(--green-500));opacity:.85;pointer-events:none}
+.summary-card strong{font-size:30px}
+@media(hover:hover){.summary-card:not(.print-summary):hover{transform:translateY(-2px);border-color:#cfe3d7;box-shadow:var(--shadow-md)}}
+
+/* --- buttons: inner highlight, lift, press --- */
+.admin-primary{box-shadow:inset 0 1px 0 rgba(255,255,255,.16),0 10px 22px rgba(8,113,63,.20);transition:transform .16s var(--ease),box-shadow .16s var(--ease),opacity .16s var(--ease)}
+.admin-primary:hover{transform:translateY(-1px);box-shadow:inset 0 1px 0 rgba(255,255,255,.20),0 14px 28px rgba(8,113,63,.24)}
+.admin-primary:active{transform:translateY(0) scale(.99)}
+.admin-primary:disabled{transform:none;box-shadow:inset 0 1px 0 rgba(255,255,255,.10),0 8px 18px rgba(8,113,63,.14)}
+.admin-secondary{transition:transform .16s var(--ease),box-shadow .16s var(--ease),background .16s var(--ease),border-color .16s var(--ease)}
+.admin-secondary:hover{border-color:#a9cbb8;background:#f7fbf9;transform:translateY(-1px);box-shadow:var(--shadow-sm)}
+.admin-secondary:active{transform:translateY(0) scale(.99)}
+.admin-refresh{transition:transform .16s var(--ease),box-shadow .16s var(--ease),background .16s var(--ease),border-color .16s var(--ease)}
+.admin-refresh:hover{background:#eaf4ee;border-color:#bcd8c9;transform:translateY(-1px);box-shadow:var(--shadow-sm)}
+.admin-refresh:active{transform:translateY(0) scale(.99)}
+.admin-refresh:disabled{transform:none;box-shadow:none;cursor:wait}
+.admin-danger{transition:transform .16s var(--ease),box-shadow .16s var(--ease),background .16s var(--ease),border-color .16s var(--ease)}
+.admin-danger:hover{background:#ffeae6;border-color:#e8a79f;transform:translateY(-1px)}
+/* keep the glass buttons inside the dark batch panel consistent on hover */
+.batch-current-panel .admin-secondary:hover{background:rgba(255,255,255,.16);border-color:rgba(255,255,255,.34);box-shadow:0 10px 22px rgba(0,0,0,.18)}
+.batch-current-panel .admin-primary:hover{box-shadow:0 12px 24px rgba(0,0,0,.22)}
+
+/* --- forms: custom select chevrons + calmer fields --- */
+.admin-filters select,.admin-edit-form select,.batch-form select{
+  appearance:none;
+  -webkit-appearance:none;
+  background-image:url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='11' height='11' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 4.5 6 8l3.5-3.5' fill='none' stroke='%2354685d' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat:no-repeat;
+  background-position:right 11px center;
+  background-size:11px 11px;
+  padding-right:30px;
+  cursor:pointer;
+}
+.admin-login-form input,.admin-edit-form input,.admin-edit-form select,.admin-edit-form textarea,.admin-filters input,.admin-filters select,.batch-form input,.batch-form select{border-radius:13px;box-shadow:inset 0 1px 2px rgba(9,44,27,.035)}
+
+/* --- table: softer chrome + clearer row affordance --- */
+.admin-table th{background:linear-gradient(180deg,#f6faf7,#f1f6f3)}
+.admin-table td{border-bottom-color:#eef3f0}
+.admin-table tbody tr{transition:background .14s var(--ease)}
+@media(hover:hover){.admin-table tbody tr:hover:not(.active){background:#f3faf6}}
+.row-edit-btn{transition:transform .14s var(--ease),box-shadow .14s var(--ease),background .14s var(--ease),border-color .14s var(--ease)}
+@media(hover:hover){.row-edit-btn:hover{background:var(--green-50);border-color:#bcd8c9;transform:translateY(-1px);box-shadow:var(--shadow-sm)}}
+.row-edit-btn:active{transform:scale(.97)}
+
+/* --- batch manager richness --- */
+.batch-current-panel{background:radial-gradient(circle at 88% 0%,rgba(47,176,105,.30),transparent 34%),radial-gradient(circle at 0% 110%,rgba(221,194,125,.14),transparent 40%),linear-gradient(145deg,#052a1a,#075334 70%,#0a6b41)}
+.batch-live-badge{box-shadow:0 6px 16px rgba(213,184,93,.35);letter-spacing:.12em}
+.batch-preview{border-color:#d3e6dc;background:linear-gradient(145deg,#f5faf7,#eef6f1)}
+
+/* --- heading rhythm --- */
+.admin-card-head h2,.admin-login-card h2,.batch-form h3{letter-spacing:-.02em}
+.editor-empty-icon{box-shadow:inset 0 0 0 1px rgba(8,113,63,.10),0 10px 22px rgba(8,113,63,.08)}
