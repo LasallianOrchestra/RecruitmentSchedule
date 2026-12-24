@@ -1,0 +1,7 @@
+project_id = "utebykjbegxzezcyvuum"
+
+# The booking page calls this function right after a confirmation, sometimes
+# before an anonymous session exists, so the platform JWT check is disabled
+# and the function validates the project apikey itself.
+[functions.send-booking-emails]
+verify_jwt = false
