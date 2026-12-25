@@ -1,15 +1,23 @@
 # LSO Applicant Email Notifications — Setup Guide
 
-When an applicant confirms an interview, the system now sends **two emails**:
+When an applicant confirms an interview, the system now sends **up to two emails**:
 
 | # | Recipient | Content |
 |---|-----------|---------|
-| 1 | The email the applicant typed in the form (personal/school) | A copy of their recruitment schedule (date, time, instrument, batch, their note) |
-| 2 | `sna1161@dlsud.edu.ph` (admin — override with the `LSO_ADMIN_EMAIL` secret) | Notification of the newly confirmed schedule, including the applicant's email |
+| 1 | The email the applicant typed in the form (personal/school) — **optional field** | A copy of their recruitment schedule (date, time, instrument, batch, their note) |
+| 2 | `sna1161@dlsud.edu.ph` (admin — override with the `LSO_ADMIN_EMAIL` secret) | Notification of the newly confirmed schedule, including the applicant's email (or "No email provided") |
 
 Sending is done by a Supabase Edge Function (`send-booking-emails`) using SMTP.
-Emails only go out for bookings that have an `applicant_email` and were confirmed
-within the last 30 minutes, and each booking is marked so duplicates cannot be sent.
+Emails only go out for bookings confirmed within the last 30 minutes, and each
+booking is marked so duplicates cannot be sent.
+
+**Optional email:** the applicant email field is **not required**. If the
+applicant leaves it blank (or it is invalid), the booking still saves and the
+**admin is still notified** — only the applicant copy is skipped. The admin
+email shows "No email provided" for the applicant in that case. Likewise, if
+the admin email secret is missing/invalid, the applicant copy still goes out.
+One missing email never blocks the other. The function response reports
+`"skipped": ["applicant_no_email"]` (or `"admin_no_email"`) when this happens.
 
 ## Step 1 — Add the two booking columns
 
@@ -107,6 +115,11 @@ EOF
    a minute.
 3. Re-running the same confirmation (same `booking_id`) will be skipped — the
    response reports `"skipped": "already_sent"`.
+4. **Without an email:** confirm another interview leaving the email field
+   blank. The booking still saves, the admin still receives
+   *"New Interview Confirmed — …"* (showing "No email provided"), and no
+   applicant copy is sent. The function response reports
+   `"skipped": ["applicant_no_email"]`.
 
 ## Troubleshooting
 
@@ -115,7 +128,7 @@ EOF
 | Function responds with a `500` and the log says *"SMTP is not configured"* | Step 2 secrets missing (only `SMTP_HOST`, `SMTP_USER`, `SMTP_PASS` are required). |
 | `Invalid login` / `Authentication failed` | Wrong `SMTP_USER`/`SMTP_PASS`; for Gmail use an **app password**, not the account password (2-Step Verification must be on). |
 | `401 Unauthorized` from the function | `apikey` mismatch — the site is running an old cached `supabase-config.js`; hard-refresh the page. |
-| `booking_id must be a UUID` / `Booking has no applicant email` | The booking was created before Step 1 ran, or by an old form version — confirm again through the current page. |
+| `booking_id must be a UUID` / `Booking has no recipient email` | Both the applicant email and the admin email are missing/invalid — nothing to send to. Set `LSO_ADMIN_EMAIL` or confirm with an applicant email. (A missing applicant email alone no longer errors — the admin is still notified.) |
 | Response `"skipped": "outside_fresh_window"` | More than 30 minutes passed since confirmation — re-confirm a new slot for testing. |
 | Booking succeeds but **no** emails arrive | Check **Edge Functions → Logs** in Supabase for the `[send-booking-emails]` error line, and confirm Step 3 deployed the function. |
 | `Supabase Preview` check shows *failed to bundle function* | The function previously used `npm:` imports (`@supabase/supabase-js`, `nodemailer`) which the Supabase platform could not resolve from a bare checkout. The function now uses only Deno built-ins (`fetch` for the Supabase REST API, `connectTls`/`startTls` for SMTP) — no external imports, nothing to download at bundle time. `deno.json` files are kept as documentation but are no longer required for bundling. |
@@ -127,9 +140,16 @@ EOF
 - `supabase-upgrade-v21-applicant-email.sql` — new columns on `recruitment_bookings`.
 - `supabase/functions/send-booking-emails/index.js` — the two-email sender (new).
 - `supabase/config.toml` — function deploy config (new).
-- `lso-app-v18.js` — required email field in the confirm form; validation;
-  stores the address on the booking; dispatches the function right after the
-  success toast (fire-and-forget — booking behaviour and messages unchanged).
+- `lso-app-v18.js` — **optional** email field in the confirm form (blank is
+  allowed; if provided it must be a valid address); stores the address (or
+  `null`) on the booking; dispatches the function right after the success
+  toast (fire-and-forget — booking behaviour and messages unchanged).
+- `supabase/functions/send-booking-emails/index.ts` — each email is sent
+  independently: a missing/invalid applicant email only skips the applicant
+  copy (admin still notified, showing "No email provided"), and a
+  missing/invalid admin email only skips the admin notice (applicant copy
+  still sent). Only when **both** are missing does the function return
+  `400 Booking has no recipient email`.
 - `index.html` — script cache-bust only.
 - `supabase/migrations/20261224200000_applicant_email_notifications.sql` — same
   SQL for the GitHub integration's automatic migration step (new).
