@@ -1,9 +1,14 @@
 // LSO Recruitment Scheduler — confirmation emails
 //
 // Invoked by the booking page right after an applicant confirms a schedule.
-// Sends TWO emails per confirmation:
+// Sends up to TWO emails per confirmation:
 //   Email 1 → the applicant's personal/school email (copy of their schedule)
+//             — only if the applicant provided a valid email (optional field)
 //   Email 2 → the LSO admin (notification of the new confirmed schedule)
+//             — only if an admin email is configured
+// A missing/invalid email on one side never blocks the other side: if the
+// applicant left the email blank, the admin is still notified (the admin
+// email shows "No email provided" for the applicant).
 //
 // Reads SMTP_* and LSO_ADMIN_EMAIL secrets (see EMAIL_SETUP_GUIDE.md).
 // SUPABASE_URL / SUPABASE_PUBLISHABLE_KEYS / SUPABASE_SECRET_KEYS are
@@ -65,6 +70,15 @@ function esc(value: string) {
   return value.replace(/[&<>"']/g, (c) => entities[c]);
 }
 
+function isValidEmail(value: string) {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
+}
+
+function normalizeEmail(value: string | null | undefined) {
+  const trimmed = String(value || "").trim();
+  return isValidEmail(trimmed) ? trimmed : "";
+}
+
 function fmtHour(h: number | string) {
   h = Number(h);
   return `${((h + 11) % 12) + 1}:00 ${h >= 12 ? "PM" : "AM"}`;
@@ -77,6 +91,10 @@ function fmtDate(iso: string) {
 }
 
 function wrapPage(title: string, inner: string) {
+  const adminEmail = normalizeEmail(ADMIN_EMAIL);
+  const contactLine = adminEmail
+    ? `Questions or changes? Contact <a href="mailto:${esc(adminEmail)}" style="color:#08713f;">${esc(adminEmail)}</a>.`
+    : "Questions or changes? Contact the LSO recruitment team.";
   return `<!doctype html><html><body style="margin:0;padding:0;background:#eef4f0;font-family:Arial,Helvetica,sans-serif;color:#122019;">
   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#eef4f0;padding:24px 0;">
     <tr><td align="center">
@@ -89,7 +107,7 @@ function wrapPage(title: string, inner: string) {
         <tr><td style="padding:16px 26px 24px;border-top:1px solid #eef3f0;">
           <p style="margin:0;font-size:12px;color:#6f7d75;line-height:1.6;">
             Sent by the LSO Recruitment Scheduler.<br>
-            Questions or changes? Contact <a href="mailto:${esc(ADMIN_EMAIL)}" style="color:#08713f;">${esc(ADMIN_EMAIL)}</a>.
+            ${contactLine}
           </p>
         </td></tr>
       </table>
@@ -114,32 +132,43 @@ function buildApplicantEmail(booking: Booking, batchName: string) {
   ];
   if (batchName) rows.push(detailRow("Recruitment batch", esc(batchName)));
   if (booking.notes) rows.push(detailRow("Your note", esc(booking.notes)));
+  const adminEmail = normalizeEmail(ADMIN_EMAIL);
+  const rescheduleLine = adminEmail
+    ? `To cancel or reschedule, reply to <a href="mailto:${esc(adminEmail)}" style="color:#08713f;">${esc(adminEmail)}</a>.`
+    : "To cancel or reschedule, contact the LSO recruitment team.";
   const inner = `
     <p style="margin:0 0 14px;">Hi <strong>${esc(booking.applicant)}</strong>,</p>
     <p style="margin:0 0 16px;">Your recruitment interview has been <strong>confirmed</strong>. Here is a copy of your schedule — please keep this email as confirmation.</p>
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #dfe8e2;border-radius:12px;overflow:hidden;border-collapse:collapse;">
       ${rows.join("")}
     </table>
-    <p style="margin:18px 0 0;font-size:13px;color:#314239;">Please arrive on time for your interview. To cancel or reschedule, reply to <a href="mailto:${esc(ADMIN_EMAIL)}" style="color:#08713f;">${esc(ADMIN_EMAIL)}</a>.</p>`;
+    <p style="margin:18px 0 0;font-size:13px;color:#314239;">Please arrive on time for your interview. ${rescheduleLine}</p>`;
   return wrapPage("Your Recruitment Interview Schedule", inner);
 }
 
 function buildAdminEmail(booking: Booking, batchName: string) {
+  const applicantEmail = normalizeEmail(booking.applicant_email);
+  const applicantEmailDisplay = applicantEmail
+    ? `<a href="mailto:${esc(applicantEmail)}" style="color:#08713f;">${esc(applicantEmail)}</a>`
+    : "No email provided";
   const rows: string[] = [
     detailRow("Applicant", esc(booking.applicant)),
-    detailRow("Applicant email", `<a href="mailto:${esc(booking.applicant_email ?? "")}" style="color:#08713f;">${esc(booking.applicant_email ?? "")}</a>`),
+    detailRow("Applicant email", applicantEmailDisplay),
     detailRow("Date", esc(fmtDate(booking.interview_date))),
     detailRow("Time (PHT)", esc(fmtHour(booking.interview_hour)) + " – " + esc(fmtHour(Number(booking.interview_hour) + 1))),
     detailRow("Instrument", esc(booking.instrument || "Not specified")),
   ];
   if (batchName) rows.push(detailRow("Recruitment batch", esc(batchName)));
   if (booking.notes) rows.push(detailRow("Applicant note", esc(booking.notes)));
+  const applicantCopyNote = applicantEmail
+    ? "The applicant received a copy of this schedule automatically."
+    : "No applicant email was provided, so no copy was sent to the applicant.";
   const inner = `
     <p style="margin:0 0 14px;">A new interview schedule has just been <strong>confirmed</strong> on the applicant portal.</p>
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #dfe8e2;border-radius:12px;overflow:hidden;border-collapse:collapse;">
       ${rows.join("")}
     </table>
-    <p style="margin:18px 0 0;font-size:13px;color:#314239;">The applicant received a copy of this schedule automatically.</p>`;
+    <p style="margin:18px 0 0;font-size:13px;color:#314239;">${applicantCopyNote}</p>`;
   return wrapPage("New Confirmed Interview", inner);
 }
 
@@ -306,8 +335,15 @@ export default {
       );
       const booking = (bookings as Booking[])?.[0];
       if (!booking) return json(404, { error: "Booking not found" });
-      if (!booking.applicant_email) return json(400, { error: "Booking has no applicant email" });
       if (booking.emails_sent_at) return json(200, { ok: true, skipped: "already_sent" });
+
+      // Applicant email is optional: a missing/invalid address only skips the
+      // applicant copy — the admin notification below still goes out.
+      const applicantEmail = normalizeEmail(booking.applicant_email);
+      const adminEmail = normalizeEmail(ADMIN_EMAIL);
+      if (!applicantEmail && !adminEmail) {
+        return json(400, { ok: false, error: "Booking has no recipient email" });
+      }
 
       const createdAt = Date.parse(booking.created_at || "");
       if (Number.isFinite(createdAt) && Date.now() - createdAt > FRESH_WINDOW_MS) {
@@ -320,19 +356,38 @@ export default {
         batchName = (batches as Batch[])?.[0]?.batch_name || "";
       }
 
-      const applicantMail: SmtpMail = {
-        to: booking.applicant_email,
-        subject: `Your Recruitment Interview Schedule — ${fmtDate(booking.interview_date)}, ${fmtHour(booking.interview_hour)}`,
-        html: buildApplicantEmail(booking, batchName),
-      };
-      const adminMail: SmtpMail = {
-        to: ADMIN_EMAIL,
-        subject: `New Interview Confirmed — ${booking.applicant} · ${fmtDate(booking.interview_date)}, ${fmtHour(booking.interview_hour)}`,
-        html: buildAdminEmail(booking, batchName),
-      };
+      const mails: SmtpMail[] = [];
+      if (applicantEmail) {
+        mails.push({
+          to: applicantEmail,
+          subject: `Your Recruitment Interview Schedule — ${fmtDate(booking.interview_date)}, ${fmtHour(booking.interview_hour)}`,
+          html: buildApplicantEmail(booking, batchName),
+        });
+      }
+      if (adminEmail) {
+        mails.push({
+          to: adminEmail,
+          subject: `New Interview Confirmed — ${booking.applicant} · ${fmtDate(booking.interview_date)}, ${fmtHour(booking.interview_hour)}`,
+          html: buildAdminEmail(booking, batchName),
+        });
+      }
 
-      await sendSmtpEmail(applicantMail);
-      await sendSmtpEmail(adminMail);
+      // Send each email independently so one failure never blocks the other.
+      const sentTo: string[] = [];
+      const failures: string[] = [];
+      for (const mail of mails) {
+        try {
+          await sendSmtpEmail(mail);
+          sentTo.push(mail.to);
+        } catch (sendError) {
+          console.error(`[send-booking-emails] failed to send to ${mail.to}:`, sendError);
+          failures.push(`${mail.to}: ${String((sendError as Error)?.message || sendError)}`);
+        }
+      }
+
+      if (sentTo.length === 0) {
+        return json(500, { ok: false, error: failures.join("; ") || "No emails could be sent" });
+      }
 
       const now = new Date().toISOString();
       await supabasePatch(
@@ -340,8 +395,14 @@ export default {
         { emails_sent_at: now },
       );
 
-      console.log(`[send-booking-emails] sent applicant copy → ${booking.applicant_email}; admin notice → ${ADMIN_EMAIL}`);
-      return json(200, { ok: true, sent_to: [booking.applicant_email, ADMIN_EMAIL] });
+      const skipped: string[] = [];
+      if (!applicantEmail) skipped.push("applicant_no_email");
+      if (!adminEmail) skipped.push("admin_no_email");
+      console.log(`[send-booking-emails] sent to ${sentTo.join(", ")}${skipped.length ? ` (skipped: ${skipped.join(", ")})` : ""}`);
+      const body: Record<string, unknown> = { ok: true, sent_to: sentTo };
+      if (skipped.length) body.skipped = skipped;
+      if (failures.length) body.failures = failures;
+      return json(200, body);
     } catch (error) {
       console.error("[send-booking-emails] error:", error);
       return json(500, { ok: false, error: String((error as Error)?.message || error) });
