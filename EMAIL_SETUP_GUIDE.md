@@ -13,8 +13,17 @@ within the last 30 minutes, and each booking is marked so duplicates cannot be s
 
 ## Step 1 — Add the two booking columns
 
+**Automatic (recommended):** the same SQL lives at
+`supabase/migrations/20261224200000_applicant_email_notifications.sql`.
+When the Supabase GitHub integration is connected (it posts the
+*Supabase Preview* check), it applies new files in `supabase/migrations/`
+on every push — merging the pull request runs this migration for you.
+
+**Manual (also fine — the SQL is idempotent, running it twice is harmless):**
+
 1. Open your Supabase project → **SQL Editor**.
-2. Paste the entire contents of `supabase-upgrade-v21-applicant-email.sql` and **Run**.
+2. Paste the entire contents of `supabase-upgrade-v21-applicant-email.sql`
+   (or the migrations file above) and **Run**.
    (Run it after `supabase-setup.sql`, `supabase-upgrade-v13-batches.sql` and
    `supabase-upgrade-v20-admin-reply.sql` if those have not run yet.)
 
@@ -58,7 +67,13 @@ simplest:
 
 ## Step 3 — Deploy the function
 
-From a clone of this repository (CLI logged in with `supabase login`):
+**Automatic (recommended):** with the Supabase GitHub integration connected,
+merging to `main` re-runs the *Supabase Preview* check, which bundles and
+redeploys the functions in `supabase/functions/`. Watch the check turn green
+on the merge commit — no commands needed.
+
+**Manual alternative** — from a clone of this repository (CLI logged in with
+`supabase login`):
 
 ```sh
 supabase functions deploy send-booking-emails --no-verify-jwt
@@ -103,6 +118,8 @@ EOF
 | `booking_id must be a UUID` / `Booking has no applicant email` | The booking was created before Step 1 ran, or by an old form version — confirm again through the current page. |
 | Response `"skipped": "outside_fresh_window"` | More than 30 minutes passed since confirmation — re-confirm a new slot for testing. |
 | Booking succeeds but **no** emails arrive | Check **Edge Functions → Logs** in Supabase for the `[send-booking-emails]` error line, and confirm Step 3 deployed the function. |
+| `Supabase Preview` check shows *failed to bundle function* | The function previously used `npm:` imports (`@supabase/supabase-js`, `nodemailer`) which the Supabase platform could not resolve from a bare checkout. The function now uses only Deno built-ins (`fetch` for the Supabase REST API, `connectTls`/`startTls` for SMTP) — no external imports, nothing to download at bundle time. `deno.json` files are kept as documentation but are no longer required for bundling. `"nodeModulesDir": "none"` at the repository root and inside `supabase/functions/send-booking-emails/`. Do not remove them. |
+| Column `applicant_email` does not exist | Step 1 has not run yet (integration off, or migration not applied) — run the SQL in Step 1 manually. |
 | Emails land in Spam | Use a well-known sender domain, set `LSO_EMAIL_FROM_NAME`, and consider a dedicated sending domain (SendGrid/Mailgun) later. |
 
 ## What was changed (for reference)
@@ -114,6 +131,15 @@ EOF
   stores the address on the booking; dispatches the function right after the
   success toast (fire-and-forget — booking behaviour and messages unchanged).
 - `index.html` — script cache-bust only.
+- `supabase/migrations/20261224200000_applicant_email_notifications.sql` — same
+  SQL for the GitHub integration's automatic migration step (new).
+- `deno.json` (repository root) + `supabase/functions/send-booking-emails/deno.json` —
+  kept as documentation (`"nodeModulesDir": "none"`); no longer required for
+  bundling since the function has no external imports (new in this fix).
+- `supabase/functions/send-booking-emails/index.js` — rewritten to use only
+  Deno built-ins (`fetch` for Supabase REST API, `connectTls`/`startTls` for
+  SMTP); no `npm:` imports so the *Supabase Preview* bundler can bundle it
+  from a bare checkout (fixed).
 - `lso-admin-v18.js` / `admin.html` / CSS — **unchanged**.
 
 Rollback: revert the code commits and (optionally) drop the two columns:
