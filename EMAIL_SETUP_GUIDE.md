@@ -118,7 +118,7 @@ EOF
 | `booking_id must be a UUID` / `Booking has no applicant email` | The booking was created before Step 1 ran, or by an old form version — confirm again through the current page. |
 | Response `"skipped": "outside_fresh_window"` | More than 30 minutes passed since confirmation — re-confirm a new slot for testing. |
 | Booking succeeds but **no** emails arrive | Check **Edge Functions → Logs** in Supabase for the `[send-booking-emails]` error line, and confirm Step 3 deployed the function. |
-| `Supabase Preview` check shows *failed to bundle function* | The function's `npm:` imports could not resolve from a bare checkout. This repo already carries the fix — `deno.json` files with `"nodeModulesDir": "none"` at the repository root and inside `supabase/functions/send-booking-emails/`. Do not remove them. |
+| `Supabase Preview` check shows *failed to bundle function* | The function previously used `npm:` imports (`@supabase/supabase-js`, `nodemailer`) which the Supabase platform could not resolve from a bare checkout. The function now uses only Deno built-ins (`fetch` for the Supabase REST API, `connectTls`/`startTls` for SMTP) — no external imports, nothing to download at bundle time. `deno.json` files are kept as documentation but are no longer required for bundling. |
 | Column `applicant_email` does not exist | Step 1 has not run yet (integration off, or migration not applied) — run the SQL in Step 1 manually. |
 | Emails land in Spam | Use a well-known sender domain, set `LSO_EMAIL_FROM_NAME`, and consider a dedicated sending domain (SendGrid/Mailgun) later. |
 
@@ -134,8 +134,12 @@ EOF
 - `supabase/migrations/20261224200000_applicant_email_notifications.sql` — same
   SQL for the GitHub integration's automatic migration step (new).
 - `deno.json` (repository root) + `supabase/functions/send-booking-emails/deno.json` —
-  let the *Supabase Preview* bundler resolve `npm:` imports from a bare
-  checkout (`"nodeModulesDir": "none"`); required for the check to pass (new).
+  kept as documentation (`"nodeModulesDir": "none"`); no longer required for
+  bundling since the function has no external imports (new in this fix).
+- `supabase/functions/send-booking-emails/index.js` — rewritten to use only
+  Deno built-ins (`fetch` for Supabase REST API, `connectTls`/`startTls` for
+  SMTP); no `npm:` imports so the *Supabase Preview* bundler can bundle it
+  from a bare checkout (fixed).
 - `lso-admin-v18.js` / `admin.html` / CSS — **unchanged**.
 
 Rollback: revert the code commits and (optionally) drop the two columns:

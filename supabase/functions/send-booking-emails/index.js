@@ -8,9 +8,9 @@
 // Reads SMTP_* and LSO_ADMIN_EMAIL secrets (see EMAIL_SETUP_GUIDE.md).
 // SUPABASE_URL / SUPABASE_PUBLISHABLE_KEYS / SUPABASE_SECRET_KEYS are
 // injected automatically by the Supabase platform.
-
-import { createClient } from "npm:@supabase/supabase-js@2.121.0";
-import nodemailer from "npm:nodemailer@6.9.10";
+//
+// NO external npm imports — uses only Deno built-ins (fetch, connectTls)
+// so the Supabase platform can bundle it from a bare checkout.
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -31,8 +31,8 @@ function json(status, body) {
 }
 
 function esc(value) {
-  return String(value ?? "").replace(/[&<>"']/g, (c) =>
-    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]
+  return String(value ?? "").replace(/[&<>\"']/g, (c) =>
+    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" })[c]
   );
 }
 
@@ -114,7 +114,67 @@ function buildAdminEmail(booking, batchName) {
   return wrapPage("New Confirmed Interview", inner);
 }
 
-function createTransport() {
+// ---------------------------------------------------------------------------
+// Supabase REST API client — no npm:@supabase/supabase-js dependency
+// ---------------------------------------------------------------------------
+
+function supabaseHeaders() {
+  const secretKeys = JSON.parse(Deno.env.get("SUPABASE_SECRET_KEYS") || "{}");
+  const serviceKey = secretKeys.default || Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  if (!serviceKey) throw new Error("Service role key is not available to this function.");
+  return {
+    apikey: serviceKey,
+    Authorization: `Bearer ${serviceKey}`,
+    "Content-Type": "application/json",
+    Accept: "application/json",
+  };
+}
+
+async function supabaseGet(path) {
+  const url = `${Deno.env.get("SUPABASE_URL")}/rest/v1${path}`;
+  const res = await fetch(url, { headers: supabaseHeaders() });
+  if (!res.ok) throw new Error(`Supabase GET ${path} failed: ${res.status} ${await res.text()}`);
+  return res.json();
+}
+
+async function supabasePatch(path, body) {
+  const url = `${Deno.env.get("SUPABASE_URL")}/rest/v1${path}`;
+  const res = await fetch(url, {
+    method: "PATCH",
+    headers: supabaseHeaders(),
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error(`Supabase PATCH ${path} failed: ${res.status} ${await res.text()}`);
+  return res.json();
+}
+
+// ---------------------------------------------------------------------------
+// SMTP client — no npm:nodemailer dependency
+// Uses Deno.connectTls() to speak SMTP directly.
+// ---------------------------------------------------------------------------
+
+async function smtpCommand(writer, reader, cmd, expectPrefix = "2") {
+  if (cmd) {
+    const enc = new TextEncoder();
+    await writer.write(enc.encode(cmd + "\r\n"));
+    await writer.flush();
+  }
+  const buf = new Uint8Array(4096);
+  const result = await reader.read(buf);
+  if (result.done) throw new Error("SMTP connection closed unexpectedly");
+  const line = new TextDecoder().decode(buf.subarray(0, result.value)).trim();
+  if (!line.startsWith(expectPrefix)) throw new Error(`SMTP error: ${line}`);
+  return line;
+}
+
+async function readSmtpLine(reader) {
+  const buf = new Uint8Array(4096);
+  const result = await reader.read(buf);
+  if (result.done) throw new Error("SMTP connection closed unexpectedly");
+  return new TextDecoder().decode(buf.subarray(0, result.value)).trim();
+}
+
+async function sendSmtpEmail({ to, subject, html }) {
   const host = Deno.env.get("SMTP_HOST");
   const user = Deno.env.get("SMTP_USER");
   const pass = Deno.env.get("SMTP_PASS");
@@ -124,21 +184,58 @@ function createTransport() {
   const port = Number(Deno.env.get("SMTP_PORT") || 465);
   const secureEnv = Deno.env.get("SMTP_SECURE");
   const secure = secureEnv != null && secureEnv !== "" ? secureEnv === "true" : port === 465;
-  return nodemailer.createTransport({
-    host,
-    port,
-    secure,
-    auth: { user, pass },
-    connectionTimeout: 12000,
-    greetingTimeout: 8000,
-  });
-}
 
-function serviceClient() {
-  const secretKeys = JSON.parse(Deno.env.get("SUPABASE_SECRET_KEYS") || "{}");
-  const serviceKey = secretKeys.default || Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
-  if (!serviceKey) throw new Error("Service role key is not available to this function.");
-  return createClient(Deno.env.get("SUPABASE_URL"), serviceKey, { auth: { persistSession: false } });
+  const from = `${FROM_NAME} <${user}>`;
+
+  let conn;
+  let useStartTls = false;
+  if (secure) {
+    conn = await Deno.connectTls({ hostname: host, port });
+  } else {
+    conn = await Deno.connect({ hostname: host, port });
+    useStartTls = true;
+  }
+  let reader = conn.readable.getReader();
+  let writer = conn.writable.getWriter();
+
+  try {
+    await readSmtpLine(reader); // greeting
+    await smtpCommand(writer, reader, `EHLO ${host}`, "2");
+
+    if (useStartTls) {
+      await smtpCommand(writer, reader, "STARTTLS", "2");
+      conn = await Deno.startTls(conn, { hostname: host });
+      writer.releaseLock();
+      reader.releaseLock();
+      reader = conn.readable.getReader();
+      writer = conn.writable.getWriter();
+      await smtpCommand(writer, reader, `EHLO ${host}`, "2");
+    }
+
+    await smtpCommand(writer, reader, "AUTH LOGIN", "3");
+    await smtpCommand(writer, reader, btoa(user), "3");
+    await smtpCommand(writer, reader, btoa(pass), "2");
+    await smtpCommand(writer, reader, `MAIL FROM:<${user}>`, "2");
+    await smtpCommand(writer, reader, `RCPT TO:<${to}>`, "2");
+    await smtpCommand(writer, reader, "DATA", "3");
+
+    const data = [
+      `From: ${from}`,
+      `To: ${to}`,
+      `Subject: ${subject}`,
+      "MIME-Version: 1.0",
+      "Content-Type: text/html; charset=UTF-8",
+      "",
+      html,
+      ".",
+    ].join("\r\n");
+    await smtpCommand(writer, reader, data, "2");
+    await smtpCommand(writer, reader, "QUIT", "2");
+  } finally {
+    writer.releaseLock();
+    reader.releaseLock();
+    conn.close();
+  }
 }
 
 export default {
@@ -170,14 +267,10 @@ export default {
     }
 
     try {
-      const db = serviceClient();
-
-      const { data: booking, error: bookingError } = await db
-        .from("recruitment_bookings")
-        .select("id,applicant,instrument,notes,applicant_email,emails_sent_at,interview_date,interview_hour,batch_id,created_at")
-        .eq("id", bookingId)
-        .maybeSingle();
-      if (bookingError) throw bookingError;
+      const bookings = await supabaseGet(
+        `/recruitment_bookings?select=id,applicant,instrument,notes,applicant_email,emails_sent_at,interview_date,interview_hour,batch_id,created_at&id=eq.${bookingId}`
+      );
+      const booking = bookings?.[0];
       if (!booking) return json(404, { error: "Booking not found" });
       if (!booking.applicant_email) return json(400, { error: "Booking has no applicant email" });
       if (booking.emails_sent_at) return json(200, { ok: true, skipped: "already_sent" });
@@ -189,45 +282,29 @@ export default {
 
       let batchName = "";
       if (booking.batch_id) {
-        const { data: batch } = await db
-          .from("recruitment_batches")
-          .select("batch_name")
-          .eq("id", booking.batch_id)
-          .maybeSingle();
-        batchName = batch?.batch_name || "";
+        const batches = await supabaseGet(`/recruitment_batches?select=batch_name&id=eq.${booking.batch_id}`);
+        batchName = batches?.[0]?.batch_name || "";
       }
 
-      const transport = createTransport();
-      const from = `${FROM_NAME} <${Deno.env.get("SMTP_USER")}>`;
       const applicantMail = {
-        from,
         to: booking.applicant_email,
         subject: `Your Recruitment Interview Schedule — ${fmtDate(booking.interview_date)}, ${fmtHour(booking.interview_hour)}`,
         html: buildApplicantEmail(booking, batchName),
       };
       const adminMail = {
-        from,
         to: ADMIN_EMAIL,
         subject: `New Interview Confirmed — ${booking.applicant} · ${fmtDate(booking.interview_date)}, ${fmtHour(booking.interview_hour)}`,
         html: buildAdminEmail(booking, batchName),
       };
 
-      const results = await Promise.allSettled([
-        transport.sendMail(applicantMail),
-        transport.sendMail(adminMail),
-      ]);
-      const failed = results.filter((r) => r.status === "rejected");
-      if (failed.length) {
-        console.error("[send-booking-emails] send failed:", failed.map((f) => String(f.reason)));
-        return json(502, { ok: false, error: "One or more emails could not be sent" });
-      }
+      await sendSmtpEmail(applicantMail);
+      await sendSmtpEmail(adminMail);
 
-      const { error: markError } = await db
-        .from("recruitment_bookings")
-        .update({ emails_sent_at: new Date().toISOString() })
-        .eq("id", booking.id)
-        .eq("emails_sent_at", null);
-      if (markError) console.error("[send-booking-emails] could not mark emails_sent_at:", markError);
+      const now = new Date().toISOString();
+      await supabasePatch(
+        `/recruitment_bookings?id=eq.${booking.id}&emails_sent_at=is.null`,
+        { emails_sent_at: now }
+      );
 
       console.log(`[send-booking-emails] sent applicant copy → ${booking.applicant_email}; admin notice → ${ADMIN_EMAIL}`);
       return json(200, { ok: true, sent_to: [booking.applicant_email, ADMIN_EMAIL] });
