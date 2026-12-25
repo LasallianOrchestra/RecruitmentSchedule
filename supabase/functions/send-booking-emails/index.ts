@@ -12,7 +12,30 @@
 // NO external npm imports — uses only Deno built-ins (fetch, connectTls)
 // so the Supabase platform can bundle it from a bare checkout.
 
-const corsHeaders = {
+type Booking = {
+  id: string;
+  applicant: string;
+  instrument: string;
+  notes: string | null;
+  applicant_email: string | null;
+  emails_sent_at: string | null;
+  interview_date: string;
+  interview_hour: number | string;
+  batch_id: string | null;
+  created_at: string;
+};
+
+type Batch = {
+  batch_name: string;
+};
+
+type SmtpMail = {
+  to: string;
+  subject: string;
+  html: string;
+};
+
+const corsHeaders: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers":
     "authorization, x-client-info, apikey, content-type, x-retry-count",
@@ -23,31 +46,37 @@ const ADMIN_EMAIL = (Deno.env.get("LSO_ADMIN_EMAIL") || "sna1161@dlsud.edu.ph").
 const FROM_NAME = Deno.env.get("LSO_EMAIL_FROM_NAME") || "LSO Recruitment";
 const FRESH_WINDOW_MS = 30 * 60 * 1000; // only email bookings confirmed in the last 30 minutes
 
-function json(status, body) {
+function json(status: number, body: unknown) {
   return new Response(JSON.stringify(body), {
     status,
     headers: { ...corsHeaders, "Content-Type": "application/json" },
   });
 }
 
-function esc(value) {
-  return String(value ?? "").replace(/[&<>\"']/g, (c) =>
-    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" })[c]
-  );
+const entities: Record<string, string> = {
+  "&": "&amp;",
+  "<": "&lt;",
+  ">": "&gt;",
+  '"': "&quot;",
+  "'": "&#39;",
+};
+
+function esc(value: string) {
+  return value.replace(/[&<>"']/g, (c) => entities[c]);
 }
 
-function fmtHour(h) {
+function fmtHour(h: number | string) {
   h = Number(h);
   return `${((h + 11) % 12) + 1}:00 ${h >= 12 ? "PM" : "AM"}`;
 }
 
-function fmtDate(iso) {
+function fmtDate(iso: string) {
   return new Intl.DateTimeFormat("en-PH", {
     weekday: "long", month: "long", day: "numeric", year: "numeric", timeZone: "UTC",
   }).format(new Date(`${iso}T00:00:00Z`));
 }
 
-function wrapPage(title, inner) {
+function wrapPage(title: string, inner: string) {
   return `<!doctype html><html><body style="margin:0;padding:0;background:#eef4f0;font-family:Arial,Helvetica,sans-serif;color:#122019;">
   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#eef4f0;padding:24px 0;">
     <tr><td align="center">
@@ -69,15 +98,15 @@ function wrapPage(title, inner) {
 </body></html>`;
 }
 
-function detailRow(label, value) {
+function detailRow(label: string, value: string) {
   return `<tr>
     <td style="padding:9px 12px;border-bottom:1px solid #eef3f0;color:#6f7d75;font-size:12px;width:38%;vertical-align:top;">${esc(label)}</td>
-    <td style="padding:9px 12px;border-bottom:1px solid #eef3f0;font-size:13px;font-weight:bold;color:#122019;">${value}</td>
+    <td style="padding:9px 12px;border-bottom:1px solid #eef3f0;font-size:13px;font-weight:bold;color:#122019;">${esc(value)}</td>
   </tr>`;
 }
 
-function buildApplicantEmail(booking, batchName) {
-  const rows = [
+function buildApplicantEmail(booking: Booking, batchName: string) {
+  const rows: string[] = [
     detailRow("Applicant", esc(booking.applicant)),
     detailRow("Date", esc(fmtDate(booking.interview_date))),
     detailRow("Time (PHT)", esc(fmtHour(booking.interview_hour)) + " – " + esc(fmtHour(Number(booking.interview_hour) + 1))),
@@ -95,10 +124,10 @@ function buildApplicantEmail(booking, batchName) {
   return wrapPage("Your Recruitment Interview Schedule", inner);
 }
 
-function buildAdminEmail(booking, batchName) {
-  const rows = [
+function buildAdminEmail(booking: Booking, batchName: string) {
+  const rows: string[] = [
     detailRow("Applicant", esc(booking.applicant)),
-    detailRow("Applicant email", `<a href="mailto:${esc(booking.applicant_email)}" style="color:#08713f;">${esc(booking.applicant_email)}</a>`),
+    detailRow("Applicant email", `<a href="mailto:${esc(booking.applicant_email ?? "")}" style="color:#08713f;">${esc(booking.applicant_email ?? "")}</a>`),
     detailRow("Date", esc(fmtDate(booking.interview_date))),
     detailRow("Time (PHT)", esc(fmtHour(booking.interview_hour)) + " – " + esc(fmtHour(Number(booking.interview_hour) + 1))),
     detailRow("Instrument", esc(booking.instrument || "Not specified")),
@@ -118,9 +147,9 @@ function buildAdminEmail(booking, batchName) {
 // Supabase REST API client — no npm:@supabase/supabase-js dependency
 // ---------------------------------------------------------------------------
 
-function supabaseHeaders() {
-  const secretKeys = JSON.parse(Deno.env.get("SUPABASE_SECRET_KEYS") || "{}");
-  const serviceKey = secretKeys.default || Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+function supabaseHeaders(): Record<string, string> {
+  const secretKeys: Record<string, unknown> = JSON.parse(Deno.env.get("SUPABASE_SECRET_KEYS") || "{}");
+  const serviceKey = (secretKeys.default as string | undefined) || Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
   if (!serviceKey) throw new Error("Service role key is not available to this function.");
   return {
     apikey: serviceKey,
@@ -130,14 +159,14 @@ function supabaseHeaders() {
   };
 }
 
-async function supabaseGet(path) {
+async function supabaseGet(path: string) {
   const url = `${Deno.env.get("SUPABASE_URL")}/rest/v1${path}`;
   const res = await fetch(url, { headers: supabaseHeaders() });
   if (!res.ok) throw new Error(`Supabase GET ${path} failed: ${res.status} ${await res.text()}`);
   return res.json();
 }
 
-async function supabasePatch(path, body) {
+async function supabasePatch(path: string, body: unknown) {
   const url = `${Deno.env.get("SUPABASE_URL")}/rest/v1${path}`;
   const res = await fetch(url, {
     method: "PATCH",
@@ -153,7 +182,12 @@ async function supabasePatch(path, body) {
 // Uses Deno.connectTls() to speak SMTP directly.
 // ---------------------------------------------------------------------------
 
-async function smtpCommand(writer, reader, cmd, expectPrefix = "2") {
+async function smtpCommand(
+  writer: any,
+  reader: any,
+  cmd: string | null,
+  expectPrefix: string = "2",
+) {
   if (cmd) {
     const enc = new TextEncoder();
     await writer.write(enc.encode(cmd + "\r\n"));
@@ -167,14 +201,14 @@ async function smtpCommand(writer, reader, cmd, expectPrefix = "2") {
   return line;
 }
 
-async function readSmtpLine(reader) {
+async function readSmtpLine(reader: any) {
   const buf = new Uint8Array(4096);
   const result = await reader.read(buf);
   if (result.done) throw new Error("SMTP connection closed unexpectedly");
   return new TextDecoder().decode(buf.subarray(0, result.value)).trim();
 }
 
-async function sendSmtpEmail({ to, subject, html }) {
+async function sendSmtpEmail(mail: SmtpMail) {
   const host = Deno.env.get("SMTP_HOST");
   const user = Deno.env.get("SMTP_USER");
   const pass = Deno.env.get("SMTP_PASS");
@@ -187,7 +221,7 @@ async function sendSmtpEmail({ to, subject, html }) {
 
   const from = `${FROM_NAME} <${user}>`;
 
-  let conn;
+  let conn: any;
   let useStartTls = false;
   if (secure) {
     conn = await Deno.connectTls({ hostname: host, port });
@@ -216,17 +250,17 @@ async function sendSmtpEmail({ to, subject, html }) {
     await smtpCommand(writer, reader, btoa(user), "3");
     await smtpCommand(writer, reader, btoa(pass), "2");
     await smtpCommand(writer, reader, `MAIL FROM:<${user}>`, "2");
-    await smtpCommand(writer, reader, `RCPT TO:<${to}>`, "2");
+    await smtpCommand(writer, reader, `RCPT TO:<${mail.to}>`, "2");
     await smtpCommand(writer, reader, "DATA", "3");
 
     const data = [
       `From: ${from}`,
-      `To: ${to}`,
-      `Subject: ${subject}`,
+      `To: ${mail.to}`,
+      `Subject: ${mail.subject}`,
       "MIME-Version: 1.0",
       "Content-Type: text/html; charset=UTF-8",
       "",
-      html,
+      mail.html,
       ".",
     ].join("\r\n");
     await smtpCommand(writer, reader, data, "2");
@@ -239,7 +273,7 @@ async function sendSmtpEmail({ to, subject, html }) {
 }
 
 export default {
-  async fetch(req) {
+  async fetch(req: Request) {
     if (req.method === "OPTIONS") {
       return new Response("ok", { headers: corsHeaders });
     }
@@ -248,17 +282,17 @@ export default {
     }
 
     // Light origin check: only requests carrying this project's publishable key.
-    const publishableKeys = JSON.parse(Deno.env.get("SUPABASE_PUBLISHABLE_KEYS") || "{}");
-    const expectedKey = publishableKeys.default || "";
+    const publishableKeys: Record<string, unknown> = JSON.parse(Deno.env.get("SUPABASE_PUBLISHABLE_KEYS") || "{}");
+    const expectedKey = (publishableKeys.default as string | undefined) || "";
     const providedKey = req.headers.get("apikey") || "";
     if (expectedKey && providedKey !== expectedKey) {
       return json(401, { error: "Unauthorized" });
     }
 
-    let bookingId;
+    let bookingId: string;
     try {
-      const body = await req.json();
-      bookingId = String(body?.booking_id || "");
+      const body: unknown = await req.json();
+      bookingId = String((body as { booking_id?: unknown })?.booking_id || "");
     } catch (_) {
       return json(400, { error: "Invalid JSON body" });
     }
@@ -267,10 +301,10 @@ export default {
     }
 
     try {
-      const bookings = await supabaseGet(
+      const bookings: unknown = await supabaseGet(
         `/recruitment_bookings?select=id,applicant,instrument,notes,applicant_email,emails_sent_at,interview_date,interview_hour,batch_id,created_at&id=eq.${bookingId}`
       );
-      const booking = bookings?.[0];
+      const booking = (bookings as Booking[])?.[0];
       if (!booking) return json(404, { error: "Booking not found" });
       if (!booking.applicant_email) return json(400, { error: "Booking has no applicant email" });
       if (booking.emails_sent_at) return json(200, { ok: true, skipped: "already_sent" });
@@ -282,16 +316,16 @@ export default {
 
       let batchName = "";
       if (booking.batch_id) {
-        const batches = await supabaseGet(`/recruitment_batches?select=batch_name&id=eq.${booking.batch_id}`);
-        batchName = batches?.[0]?.batch_name || "";
+        const batches: unknown = await supabaseGet(`/recruitment_batches?select=batch_name&id=eq.${booking.batch_id}`);
+        batchName = (batches as Batch[])?.[0]?.batch_name || "";
       }
 
-      const applicantMail = {
+      const applicantMail: SmtpMail = {
         to: booking.applicant_email,
         subject: `Your Recruitment Interview Schedule — ${fmtDate(booking.interview_date)}, ${fmtHour(booking.interview_hour)}`,
         html: buildApplicantEmail(booking, batchName),
       };
-      const adminMail = {
+      const adminMail: SmtpMail = {
         to: ADMIN_EMAIL,
         subject: `New Interview Confirmed — ${booking.applicant} · ${fmtDate(booking.interview_date)}, ${fmtHour(booking.interview_hour)}`,
         html: buildAdminEmail(booking, batchName),
@@ -303,14 +337,14 @@ export default {
       const now = new Date().toISOString();
       await supabasePatch(
         `/recruitment_bookings?id=eq.${booking.id}&emails_sent_at=is.null`,
-        { emails_sent_at: now }
+        { emails_sent_at: now },
       );
 
       console.log(`[send-booking-emails] sent applicant copy → ${booking.applicant_email}; admin notice → ${ADMIN_EMAIL}`);
       return json(200, { ok: true, sent_to: [booking.applicant_email, ADMIN_EMAIL] });
     } catch (error) {
       console.error("[send-booking-emails] error:", error);
-      return json(500, { ok: false, error: String(error?.message || error) });
+      return json(500, { ok: false, error: String((error as Error)?.message || error) });
     }
   },
 };
